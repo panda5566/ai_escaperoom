@@ -171,6 +171,17 @@ h1 { text-align: center; color: var(--primary-color); margin-bottom: 25px; font-
       <input type="text" id="guest-room-id" placeholder="4位數房號" maxlength="4">
       <button id="btn-join-room" class="primary" style="width: 100%; padding: 14px;">加入密室</button>
     </div>
+
+    <!-- 跨電信中繼設定 -->
+    <details style="margin-top: 15px; padding: 15px; border-radius: 15px; background: #fff; border: 2px solid #e0d6c8;">
+      <summary style="cursor: pointer; font-weight: bold; color: var(--text-dim); outline: none;">⚙️ 進階：跨電信中繼設定 (TURN Server)</summary>
+      <div style="margin-top: 15px; display: flex; flex-direction: column; gap: 10px;">
+        <input type="text" id="turn-host" placeholder="TURN 伺服器 (例: asia-east.relay.metered.ca)" style="padding: 10px; font-size: 14px; margin-bottom: 0;">
+        <input type="text" id="turn-user" placeholder="TURN Username" style="padding: 10px; font-size: 14px; margin-bottom: 0;">
+        <input type="password" id="turn-cred" placeholder="TURN Credential" style="padding: 10px; font-size: 14px; margin-bottom: 0;">
+      </div>
+    </details>
+
     <div id="error-msg"></div>
     <div id="status-log" style="color: var(--primary-color); margin-top: 15px; font-weight: bold; text-align: center; font-size: 14px; min-height: 20px;"></div>
     
@@ -178,7 +189,7 @@ h1 { text-align: center; color: var(--primary-color); margin-bottom: 25px; font-
 
     <!-- Version Tag -->
     <div style="text-align: center; margin-top: 30px; font-size: 13px; color: var(--text-dim);">
-      v0.0.2
+      v0.0.3
     </div>
   </div>
 
@@ -306,6 +317,33 @@ function playSound(trigger) {
     playTone(523.25, 'square', 0.2, 0); playTone(659.25, 'square', 0.2, 0.2);
     playTone(783.99, 'square', 0.2, 0.4); playTone(1046.50, 'square', 0.6, 0.6);
   }
+}
+
+function getIceConfig() {
+  const config = {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' }
+    ]
+  };
+  const host = document.getElementById('turn-host').value.trim();
+  const username = document.getElementById('turn-user').value.trim();
+  const credential = document.getElementById('turn-cred').value.trim();
+  if (host && username && credential) {
+    config.iceServers.push(
+      { urls: `turn:${host}:80`, username, credential },
+      { urls: `turn:${host}:80?transport=tcp`, username, credential },
+      { urls: `turn:${host}:443`, username, credential },
+      { urls: `turns:${host}:443?transport=tcp`, username, credential }
+    );
+  }
+  return config;
+}
+
+function saveTurnSettings() {
+  localStorage.setItem('turn_host', document.getElementById('turn-host').value.trim());
+  localStorage.setItem('turn_username', document.getElementById('turn-user').value.trim());
+  localStorage.setItem('turn_credential', document.getElementById('turn-cred').value.trim());
 }
 
 function showError(msg) { document.getElementById('error-msg').textContent = msg; }
@@ -553,7 +591,30 @@ async function processAction(playerName, text) {
   } finally { broadcast({ type: 'gm_typing', isTyping: false }); showTyping(false); }
 }
 
-window.onload = () => { const savedKey = localStorage.getItem('gemini_api_key'); if (savedKey) document.getElementById('api-key').value = savedKey; };
+window.onload = () => { 
+  const savedKey = localStorage.getItem('gemini_api_key'); 
+  if (savedKey) document.getElementById('api-key').value = savedKey; 
+
+  // URL Params parsing for sharing
+  const urlParams = new URLSearchParams(window.location.search);
+  let updatedUrl = false;
+  if (urlParams.has('room')) {
+    document.getElementById('guest-room-id').value = urlParams.get('room');
+    document.getElementById('btn-tab-guest').click();
+    updatedUrl = true;
+  }
+  if (urlParams.has('th')) { localStorage.setItem('turn_host', urlParams.get('th')); updatedUrl = true; }
+  if (urlParams.has('tu')) { localStorage.setItem('turn_username', urlParams.get('tu')); updatedUrl = true; }
+  if (urlParams.has('tc')) { localStorage.setItem('turn_credential', urlParams.get('tc')); updatedUrl = true; }
+  
+  if (updatedUrl) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
+  document.getElementById('turn-host').value = localStorage.getItem('turn_host') || 'asia-east.relay.metered.ca';
+  document.getElementById('turn-user').value = localStorage.getItem('turn_username') || '';
+  document.getElementById('turn-cred').value = localStorage.getItem('turn_credential') || '';
+};
 document.getElementById('btn-tab-host').onclick = () => {
   document.getElementById('btn-tab-host').classList.add('active'); document.getElementById('btn-tab-guest').classList.remove('active');
   document.getElementById('host-form').style.display = 'block'; document.getElementById('guest-form').style.display = 'none';
@@ -589,19 +650,11 @@ document.getElementById('btn-create-room').onclick = () => {
   initAudio(); const nickname = document.getElementById('host-nickname').value.trim(); const apiKey = document.getElementById('api-key').value.trim();
   if (!nickname || !apiKey) { showError('請輸入暱稱與 API Key'); return; }
   myNickname = nickname; localStorage.setItem('gemini_api_key', apiKey);
+  saveTurnSettings();
   const btn = document.getElementById('btn-create-room'); btn.disabled = true; btn.textContent = '建立中...';
   currentRoomId = generateRoomId(); 
-  const iceConfig = {
-    'iceServers': [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
-    ]
-  };
   
-  myPeer = new Peer('family-escape-room-' + currentRoomId, { config: iceConfig, debug: 1 });
+  myPeer = new Peer('family-escape-room-' + currentRoomId, { config: getIceConfig(), debug: 1 });
   showStatus('正在向中介伺服器註冊房間...');
   
   myPeer.on('open', () => {
@@ -648,16 +701,8 @@ document.getElementById('btn-join-room').onclick = () => {
   if (!nickname || !roomId) { showError('請輸入暱稱與房號'); return; }
   if (roomId.length !== 4) { showError('房號應為4位數字'); return; }
   myNickname = nickname; const btn = document.getElementById('btn-join-room'); btn.textContent = '連線配對中...'; btn.disabled = true;
-  const iceConfig = {
-    'iceServers': [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
-    ]
-  };
-  myPeer = new Peer({ config: iceConfig, debug: 1 });
+  saveTurnSettings();
+  myPeer = new Peer({ config: getIceConfig(), debug: 1 });
   showStatus('正在連線至配對伺服器...');
   
   myPeer.on('disconnected', () => {
@@ -696,9 +741,17 @@ document.getElementById('btn-join-room').onclick = () => {
 };
 
 document.getElementById('btn-copy-room').onclick = () => {
-  navigator.clipboard.writeText(currentRoomId).then(() => {
+  let inviteLink = window.location.origin + window.location.pathname + '?room=' + currentRoomId;
+  const host = document.getElementById('turn-host').value.trim();
+  const user = document.getElementById('turn-user').value.trim();
+  const cred = document.getElementById('turn-cred').value.trim();
+  if (host && user && cred) {
+    inviteLink += `&th=${encodeURIComponent(host)}&tu=${encodeURIComponent(user)}&tc=${encodeURIComponent(cred)}`;
+  }
+  
+  navigator.clipboard.writeText(`房號：${currentRoomId}\n邀請連結：\n${inviteLink}`).then(() => {
     const btn = document.getElementById('btn-copy-room'); const oldTxt = btn.textContent;
-    btn.textContent = '✅ 已複製！'; setTimeout(() => btn.textContent = oldTxt, 2000);
+    btn.textContent = '✅ 已複製邀請連結！'; setTimeout(() => btn.textContent = oldTxt, 2000);
   });
 };
 
