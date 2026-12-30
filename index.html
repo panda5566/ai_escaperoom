@@ -421,7 +421,7 @@ async function generateReport() {
     const apiKey = localStorage.getItem('gemini_api_key');
     const prompt = `遊戲已通關！請根據所有對話行動，為這場「${currentScenario.theme}」產生搞笑戰報。回傳JSON: {"mvp_summary":"一句話爆笑總評", "player_awards":[{"nickname":"...", "title":"...", "comment":"..."}]}`;
     const reqHistory = [...chatHistory, {role: "user", parts:[{text: prompt}]}];
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ contents: reqHistory, generationConfig: { responseMimeType: "application/json" } })
     });
@@ -486,20 +486,12 @@ async function callGemini(userInput, playerName) {
   
   let res;
   try {
-    // 優先使用 gemini-2.5-flash，若發生網路/CORS錯誤則透過 try-catch 攔截
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody)
     });
   } catch (err) {
     if (err.message.includes("Failed to fetch")) {
-      // 嘗試退回 gemini-1.5-flash 以防是 2.5-flash 端點造成 404 無 CORS header
-      try {
-        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
-          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody)
-        });
-      } catch (fallbackErr) {
-        throw new Error("網路請求被阻擋 (Failed to fetch)。請檢查是否被 Adblock / Brave 防護盾攔截，或無網路連線。");
-      }
+      throw new Error("網路請求被阻擋 (Failed to fetch)。請檢查是否被 Adblock / Brave 防護盾攔截，或無網路連線。");
     } else {
       throw err;
     }
@@ -554,7 +546,7 @@ document.getElementById('btn-generate-scenario').onclick = async () => {
   btn.disabled = true; btn.textContent = '🧠 AI 編劇中...'; showError('');
   try {
     const prompt = `請根據主題「${theme}」生成密室逃脫設定。回傳JSON: { "theme":"...", "background":"...", "locations":["...","...","...","..."], "valid_items":["...","...","..."], "logic_chain":["..."] }`;
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ contents: [{role: "user", parts:[{text: prompt}]}], generationConfig: { responseMimeType: "application/json" } })
     });
@@ -575,7 +567,10 @@ document.getElementById('btn-create-room').onclick = () => {
   if (!nickname || !apiKey) { showError('請輸入暱稱與 API Key'); return; }
   myNickname = nickname; localStorage.setItem('gemini_api_key', apiKey);
   const btn = document.getElementById('btn-create-room'); btn.disabled = true; btn.textContent = '建立中...';
-  currentRoomId = generateRoomId(); myPeer = new Peer('escape-room-' + currentRoomId);
+  currentRoomId = generateRoomId(); 
+  myPeer = new Peer('family-escape-room-' + currentRoomId, {
+    config: {'iceServers': [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }]}
+  });
   myPeer.on('open', () => {
     isHost = true; document.getElementById('host-room-id').textContent = currentRoomId; document.getElementById('ui-room-id').textContent = currentRoomId;
     document.getElementById('btn-clear-key').parentElement.style.display = 'none'; btn.style.display = 'none';
@@ -590,6 +585,10 @@ document.getElementById('btn-create-room').onclick = () => {
     conn.on('data', (data) => {
       if (data.type === 'join') conn.nickname = data.nickname; else if (data.type === 'action') processAction(conn.nickname || '隊友', data.text);
     });
+    conn.on('error', (err) => {
+      console.error(err);
+      alert(`連線發生錯誤: ${err.type || err.message}`);
+    });
     conn.on('close', () => {
       clientConns = clientConns.filter(c => c !== conn); const cCount = clientConns.length;
       broadcast({ type: 'lobby_update', playerCount: cCount });
@@ -599,7 +598,11 @@ document.getElementById('btn-create-room').onclick = () => {
       }
     });
   });
-  myPeer.on('error', () => { showError('建立房間失敗，請重試'); btn.textContent = '建立密室房間'; btn.disabled = false; });
+  myPeer.on('error', (err) => { 
+    showError(`建立房間失敗: ${err.type}`); 
+    alert(`PeerJS 發生錯誤: ${err.type || err.message}`);
+    btn.textContent = '建立密室房間'; btn.disabled = false; 
+  });
 };
 
 document.getElementById('btn-join-room').onclick = () => {
@@ -607,18 +610,28 @@ document.getElementById('btn-join-room').onclick = () => {
   if (!nickname || !roomId) { showError('請輸入暱稱與房號'); return; }
   if (roomId.length !== 4) { showError('房號應為4位數字'); return; }
   myNickname = nickname; const btn = document.getElementById('btn-join-room'); btn.textContent = '連線配對中...'; btn.disabled = true;
-  myPeer = new Peer();
+  myPeer = new Peer({
+    config: {'iceServers': [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }]}
+  });
   myPeer.on('open', () => {
-    hostConn = myPeer.connect('escape-room-' + roomId);
+    hostConn = myPeer.connect('family-escape-room-' + roomId);
     hostConn.on('open', () => {
       document.getElementById('ui-room-id').textContent = roomId; hostConn.send({ type: 'join', nickname: myNickname });
       btn.textContent = '等待房主開始遊戲...'; showError('');
     });
     hostConn.on('data', handleMessage);
     hostConn.on('close', () => { showError('與房主失去連線'); alert('與房主連線已中斷'); location.reload(); });
-    hostConn.on('error', () => { showError('連線錯誤'); btn.textContent = '加入密室'; btn.disabled = false; });
+    hostConn.on('error', (err) => { 
+      showError(`連線錯誤: ${err.type}`); 
+      alert(`連線發生錯誤: ${err.type || err.message}`);
+      btn.textContent = '加入密室'; btn.disabled = false; 
+    });
   });
-  myPeer.on('error', () => { showError('連線失敗，請確認房號'); btn.textContent = '加入密室'; btn.disabled = false; });
+  myPeer.on('error', (err) => { 
+    showError(`連線失敗: ${err.type}`); 
+    alert(`PeerJS 發生錯誤: ${err.type || err.message}`);
+    btn.textContent = '加入密室'; btn.disabled = false; 
+  });
 };
 
 document.getElementById('btn-copy-room').onclick = () => {
