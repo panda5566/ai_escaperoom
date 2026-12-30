@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AI 雙人連線密室逃脫</title>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg-color: #fcf8f2;      /* 溫暖的淺米色底 */
+  --bg-darker: #f2ebd9;     /* 稍微深一點的米色 */
+  --primary-color: #f39c12; /* 溫暖的橘黃色 */
+  --primary-hover: #e67e22; 
+  --text-main: #5c4a3d;     /* 咖啡色字體取代純黑 */
+  --text-dim: #9b8a7d;
+  --panel-bg: #ffffff;
+  --gm-msg-bg: #fff3e0;
+  --player-msg-bg: #e1f5fe;
+  --sys-msg-bg: rgba(92, 74, 61, 0.08);
+  --error: #e74c3c;
+  --border-radius: 20px;    /* 更圓潤的邊角 */
+  --shadow: 0 4px 12px rgba(92, 74, 61, 0.08);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 0; background-color: var(--bg-color); color: var(--text-main);
+  font-family: 'Zen Maru Gothic', 'Segoe UI', Roboto, sans-serif;
+  height: 100vh; display: flex; flex-direction: column; overflow: hidden; font-size: 16px;
+  letter-spacing: 0.5px;
+}
+button {
+  background: var(--panel-bg); color: var(--text-main); border: 2px solid #e0d6c8;
+  padding: 12px 18px; border-radius: 25px; font-size: 16px; cursor: pointer; transition: all 0.2s ease;
+  font-family: inherit; font-weight: 700; box-shadow: 0 2px 0 #e0d6c8;
+}
+button:hover { transform: translateY(-2px); box-shadow: 0 4px 0 #e0d6c8; }
+button:active { transform: translateY(2px); box-shadow: 0 0 0 #e0d6c8; }
+button.primary { background: var(--primary-color); color: #fff; border: none; box-shadow: 0 4px 0 var(--primary-hover); }
+button.primary:hover { box-shadow: 0 6px 0 var(--primary-hover); transform: translateY(-2px); }
+button.primary:active { transform: translateY(4px); box-shadow: 0 0 0 var(--primary-hover); }
+button.primary:disabled { background: #dcdde1; color: #7f8fa6; box-shadow: 0 4px 0 #bdc3c7; cursor: not-allowed; transform: none; }
+
+input {
+  width: 100%; padding: 14px 18px; margin-bottom: 12px; background: #fff; color: var(--text-main);
+  border: 2px solid #e0d6c8; border-radius: 25px; font-size: 16px; font-family: inherit;
+  transition: 0.3s; outline: none; box-shadow: inset 0 2px 4px rgba(0,0,0,0.02);
+}
+input:focus { border-color: var(--primary-color); box-shadow: 0 0 0 3px rgba(243, 156, 18, 0.2); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--bg-color); }
+::-webkit-scrollbar-thumb { background: #dcdde1; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+
+#app { height: 100%; display: flex; flex-direction: column; }
+#lobby-screen {
+  flex: 1; padding: 20px; max-width: 500px; margin: 0 auto; width: 100%;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.header-logo { text-align: center; margin-bottom: 20px; font-size: 50px; }
+h1 { text-align: center; color: var(--primary-color); margin-bottom: 25px; font-size: 28px; font-weight: 700; text-shadow: 1px 1px 0px #fff; }
+.tabs { display: flex; gap: 10px; margin-bottom: 20px; background: #fff; padding: 6px; border-radius: 30px; box-shadow: var(--shadow); }
+.tabs button { flex: 1; border: none; box-shadow: none; background: transparent; color: var(--text-dim); }
+.tabs button:hover { transform: none; }
+.tabs button.active { background: var(--primary-color); color: #fff; box-shadow: 0 2px 8px rgba(243,156,18,0.3); }
+
+.form-group { background: var(--panel-bg); padding: 30px 20px; border-radius: var(--border-radius); box-shadow: var(--shadow); border: 2px solid #fff; }
+.btn-row { display: flex; gap: 10px; margin-bottom: 12px; }
+.btn-row button { flex: 1; }
+#error-msg { color: var(--error); margin-top: 15px; font-weight: bold; text-align: center; min-height: 24px; font-size: 15px; background: #fdf5f6; border-radius: 10px; padding: 5px; opacity: 0; transition: opacity 0.3s; }
+#error-msg:not(:empty) { opacity: 1; }
+
+
+#game-screen { display: flex; flex-direction: column; height: 100%; }
+.top-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 12px 20px; background: var(--panel-bg); box-shadow: 0 2px 10px rgba(0,0,0,0.05); z-index: 10;
+}
+.status { font-size: 15px; font-weight: 700; color: var(--text-dim); }
+.timer { font-size: 24px; font-weight: 700; color: var(--primary-color); letter-spacing: 1px; }
+
+.chat-area { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 18px; background: url('data:image/svg+xml;utf8,<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg"><circle cx="2" cy="2" r="1.5" fill="%23e0d6c8"/></svg>') repeat; }
+.msg-wrapper { display: flex; align-items: flex-end; gap: 10px; max-width: 85%; }
+.msg-wrapper.gm { align-self: flex-start; }
+.msg-wrapper.player { align-self: flex-end; flex-direction: row-reverse; }
+
+.avatar { width: 40px; height: 40px; border-radius: 50%; background: #fff; box-shadow: var(--shadow); display: flex; align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0; }
+.msg { padding: 14px 18px; border-radius: 20px; box-shadow: var(--shadow); position: relative; }
+.msg-title { font-size: 13px; font-weight: 700; margin-bottom: 4px; opacity: 0.8; }
+.msg-content { line-height: 1.6; white-space: pre-wrap; word-wrap: break-word; font-size: 15px; }
+
+.gm .msg { background: var(--gm-msg-bg); border-bottom-left-radius: 4px; border: 2px solid #ffe0b2; }
+.gm .msg-title { color: #d35400; }
+.player .msg { background: var(--player-msg-bg); border-bottom-right-radius: 4px; border: 2px solid #b3e5fc; }
+.player .msg-title { color: #0277bd; }
+.sys-msg { align-self: center; background: var(--sys-msg-bg); font-size: 13px; color: var(--text-dim); text-align: center; padding: 8px 16px; border-radius: 20px; font-weight: bold; }
+
+.bottom-controls { padding: 15px 20px 25px 20px; background: var(--panel-bg); box-shadow: 0 -4px 15px rgba(0,0,0,0.03); z-index: 10; border-top-left-radius: 25px; border-top-right-radius: 25px; }
+.inventory-container { margin-bottom: 12px; }
+.inventory-title { font-size: 13px; font-weight: bold; color: var(--text-dim); margin-bottom: 8px; display: flex; align-items: center; gap: 5px; }
+.inventory { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 5px; }
+.inventory-item {
+  background: #fff; border: 2px solid var(--primary-color); color: var(--primary-color); font-weight: 700;
+  padding: 6px 16px; border-radius: 20px; font-size: 14px; white-space: nowrap; cursor: pointer; transition: 0.2s;
+  box-shadow: 0 2px 0 var(--primary-color);
+}
+.inventory-item:active { transform: translateY(2px); box-shadow: 0 0 0 var(--primary-color); }
+
+.quick-actions { display: flex; gap: 10px; margin-bottom: 12px; }
+.quick-btn { flex: 1; font-size: 14px; padding: 10px; background: #f1f2f6; border-color: #dcdde1; box-shadow: 0 2px 0 #dcdde1; }
+
+.input-area { display: flex; gap: 10px; }
+.input-area input { margin-bottom: 0; flex: 1; border-radius: 25px; }
+.input-area button { white-space: nowrap; border-radius: 25px; padding: 0 20px; }
+
+.typing-indicator { padding: 0 20px 10px 20px; font-size: 14px; color: var(--text-dim); font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.dot-flashing { position: relative; width: 6px; height: 6px; border-radius: 5px; background-color: var(--primary-color); color: var(--primary-color); animation: dot-flashing 1s infinite linear alternate; animation-delay: 0.5s; }
+.dot-flashing::before, .dot-flashing::after { content: ''; display: inline-block; position: absolute; top: 0; width: 6px; height: 6px; border-radius: 5px; background-color: var(--primary-color); color: var(--primary-color); animation: dot-flashing 1s infinite alternate; }
+.dot-flashing::before { left: -10px; animation-delay: 0s; }
+.dot-flashing::after { left: 10px; animation-delay: 1s; }
+@keyframes dot-flashing { 0% { background-color: var(--primary-color); } 50%, 100% { background-color: rgba(243, 156, 18, 0.2); } }
+
+#victory-screen {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,252,242,0.95);
+  display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 1000;
+  backdrop-filter: blur(5px);
+}
+#victory-screen h2 { color: var(--primary-color); font-size: 48px; margin-bottom: 15px; text-shadow: 2px 2px 0px #ffeaa7; }
+#victory-screen p { font-size: 20px; color: var(--text-main); font-weight: bold; margin-bottom: 30px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="lobby-screen">
+    <div class="header-logo">
+      <!-- 借用類似 irasutoya 風格的 SVG 或 Emoji 作為視覺 -->
+      <svg width="120" height="120" viewBox="0 0 100 100" style="filter: drop-shadow(0 4px 6px rgba(0,0,0,0.1));">
+        <circle cx="50" cy="50" r="45" fill="#f39c12"/>
+        <path d="M 30 40 Q 50 20 70 40" stroke="#fff" stroke-width="6" fill="transparent" stroke-linecap="round"/>
+        <circle cx="35" cy="55" r="5" fill="#fff"/>
+        <circle cx="65" cy="55" r="5" fill="#fff"/>
+        <path d="M 40 70 Q 50 80 60 70" stroke="#fff" stroke-width="5" fill="transparent" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <h1>AI 雙人密室逃脫</h1>
+    
+    <div class="tabs">
+      <button id="btn-tab-host" class="active">🔑 建立房間(房主)</button>
+      <button id="btn-tab-guest">🤝 加入房間(隊友)</button>
+    </div>
+    
+    <div id="host-form" class="form-group">
+      <input type="text" id="host-nickname" placeholder="你的暱稱 (例: 阿明)">
+      <input type="password" id="api-key" placeholder="Google Gemini API Key">
+      <input type="text" id="custom-theme" placeholder="自訂密室主題 (例: 太空船氧氣外洩)">
+      <button id="btn-generate-scenario" style="width: 100%; margin-bottom: 12px; background: #fff3e0; color: #d35400; border-color: #ffe0b2;">✨ AI 現場編劇 (可選)</button>
+      <div class="btn-row">
+        <button id="btn-clear-key">🗑️ 清除金鑰</button>
+        <button id="btn-create-room" class="primary">建立密室房間</button>
+      </div>
+      <div id="host-room-info" style="display:none; text-align: center; margin-top: 15px;">
+        <div style="font-size: 32px; font-weight: 700; color: var(--primary-color); letter-spacing: 4px; margin-bottom: 10px;" id="host-room-id"></div>
+        <button id="btn-copy-room" style="margin-bottom: 15px;">📋 複製房號</button>
+        <p style="color: var(--text-dim); margin-bottom: 15px; font-weight: bold;">🟢 等待隊友加入... <span id="connected-count" style="color:var(--text-main); font-size:18px;">0</span>/4</p>
+        <button id="btn-start-game" class="primary" style="width: 100%; font-size: 18px; padding: 14px;">🚀 開始遊戲</button>
+      </div>
+    </div>
+    
+    <div id="guest-form" class="form-group" style="display:none">
+      <input type="text" id="guest-nickname" placeholder="你的暱稱 (例: 小華)">
+      <input type="text" id="guest-room-id" placeholder="4位數房號" maxlength="4">
+      <button id="btn-join-room" class="primary" style="width: 100%; padding: 14px;">加入密室</button>
+    </div>
+    <div id="error-msg"></div>
+  </div>
+
+  <div id="game-screen" style="display:none">
+    <div class="top-bar">
+      <div class="status">🟢 房號:<span id="ui-room-id"></span> | 人數:<span id="ui-players-count">1</span></div>
+      <div class="timer" id="ui-timer">15:00</div>
+      <button id="btn-help" style="padding: 6px 12px; font-size: 14px;">🆘 提示</button>
+    </div>
+    <div class="chat-area" id="chat-area"></div>
+    <div class="typing-indicator" id="typing-indicator" style="display:none">
+      <div class="avatar" style="width: 30px; height: 30px; font-size: 16px;">🤖</div>
+      <span>主持人正在觀察房間動靜</span><div class="dot-flashing" style="margin-left: 10px;"></div>
+    </div>
+    <div class="bottom-controls">
+      <div class="inventory-container">
+        <div class="inventory-title">📍 房間地點</div>
+        <div class="inventory" id="ui-locations">
+          <span style="color: var(--text-dim); font-size: 14px;">(載入中...)</span>
+        </div>
+      </div>
+      <div class="inventory-container">
+        <div class="inventory-title">🎒 隊伍道具欄</div>
+        <div class="inventory" id="ui-inventory">
+          <span style="color: var(--text-dim); font-size: 14px;">(目前空無一物)</span>
+        </div>
+      </div>
+      <div class="quick-actions">
+        <button class="quick-btn">👀 環顧四周環境</button>
+        <button class="quick-btn">🔍 檢查可疑角落</button>
+      </div>
+      <div class="input-area">
+        <input type="text" id="action-input" placeholder="輸入你想做的事...">
+        <button id="btn-send-action" class="primary">執行</button>
+      </div>
+    </div>
+  </div>
+  
+  <div id="victory-screen" style="display:none">
+    <h2 style="font-size: 36px; margin-bottom: 10px;">🎉 逃脫成功！</h2>
+    <div id="report-card" style="background: #fff; border-radius: 20px; padding: 25px; max-width: 90%; width: 400px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); margin-bottom: 20px; text-align: left; display: none;">
+      <h3 style="text-align: center; color: var(--primary-color); margin-top: 0; font-size: 22px;">📋 戰報結算</h3>
+      <div style="font-size: 14px; color: var(--text-dim); text-align: center; margin-bottom: 15px;">主題：<span id="report-theme"></span> | 耗時：<span id="report-time"></span></div>
+      <div id="report-mvp" style="font-weight: bold; margin-bottom: 15px; color: #d35400; text-align: center; font-size: 16px; background: #fff3e0; padding: 10px; border-radius: 10px;"></div>
+      <div id="report-players" style="display: flex; flex-direction: column; gap: 10px;"></div>
+    </div>
+    <div id="report-loading" style="font-weight: bold; color: var(--primary-color); margin-bottom: 20px; display: none;">
+      <div class="dot-flashing" style="display: inline-block; margin: 0 15px;"></div>正在生成戰報...
+    </div>
+    <button class="primary" onclick="location.reload()" style="font-size: 18px; padding: 12px 30px;">🏠 返回大廳</button>
+  </div>
+</div>
+<script>
+let currentScenario = {
+  theme: "反鎖的深夜書房",
+  background: "你們被反鎖在一間充滿古董的書房裡，大門上有一個黃銅鑰匙孔，牆上有一個 15 分鐘倒數計時器。",
+  locations: ["舊書桌", "紅木書架", "保險箱", "黃銅大門"],
+  valid_items: ["小銀鑰匙", "泛黃日記", "黃銅大門鑰匙"],
+  logic_chain: [
+    "房間內有「舊書桌」、「紅木書架」、「油畫後方的保險箱」、「黃銅大門」。",
+    "調查「紅木書架」上的紅色精裝書，可獲得道具【小銀鑰匙】。",
+    "使用【小銀鑰匙】打開「舊書桌」的上鎖抽屜，可獲得線索【泛黃日記】。日記暗示密碼為 1998。",
+    "對「保險箱」輸入密碼 1998，可獲得道具【黃銅大門鑰匙】。",
+    "使用【黃銅大門鑰匙】開啟「黃銅大門」即可通關逃脫。"
+  ]
+};
+
+function buildSystemPrompt(scenario) {
+  return `
+【劇本設定：${scenario.theme}】
+你是一個密室逃脫遊戲的 AI 遊戲主持人（Game Master）。
+${scenario.background}
+
+【謎題邏輯鏈（嚴格遵守，不可破梗或直接洩漏密碼）】
+${scenario.logic_chain.map((l, i) => `${i+1}. ${l}`).join('\n')}
+
+【你的職責與限制】
+- 玩家行動會以「[玩家暱稱]：行動內容」的形式傳給你。
+- 請根據玩家的行動、目前已有的道具，推演劇情並給予回應。
+- 若玩家試圖做與謎題無關的事，請用幽默的方式拉回密室情境。
+- 每次回覆「必須」是 JSON 格式，包含：
+  - gm_reply: 你的劇情描述（繁體中文，生動、有帶入感，100字以內）。
+  - updated_inventory: 陣列，包含目前全隊擁有的所有道具名稱。若玩家獲得新道具，將其加入。合法道具白名單為：${JSON.stringify(scenario.valid_items)}。
+  - sfx_trigger: 觸發音效，只能是 "none"、"success" (解開機關/獲得道具)、"error" (密碼錯誤)、"escape" (成功逃脫)。
+  - is_escaped: 布林值，是否成功打開大門逃脫。
+- 絕對不要直接告訴玩家密碼數字，讓他們自己猜。若玩家要求提示，只能給予含糊的線索。
+- 回應純粹回傳 JSON 字串即可，不能包含 Markdown 標籤。
+`;
+}
+
+let isHost = false, myPeer = null, hostConn = null, clientConns = [];
+let myNickname = '', currentRoomId = '';
+let gameInventory = [], timeRemaining = 15 * 60, timerInterval = null;
+let chatHistory = [], audioCtx = null;
+
+function initAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function triggerVibration(pattern) {
+  if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch(e) {} }
+}
+
+function playSound(trigger) {
+  if (!audioCtx) return;
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const playTone = (freq, type, dur, startOffset) => {
+    const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, audioCtx.currentTime + startOffset);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    gain.gain.setValueAtTime(0.1, audioCtx.currentTime + startOffset);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + startOffset + dur);
+    osc.start(audioCtx.currentTime + startOffset); osc.stop(audioCtx.currentTime + startOffset + dur);
+  };
+  if (trigger === 'success') { 
+    triggerVibration(150);
+    playTone(523.25, 'sine', 0.5, 0); playTone(659.25, 'sine', 0.5, 0.1); playTone(783.99, 'sine', 0.5, 0.2); 
+  }
+  else if (trigger === 'error') { 
+    triggerVibration([100, 50, 100]);
+    playTone(150, 'sawtooth', 0.3, 0); playTone(100, 'sawtooth', 0.4, 0.3); 
+  }
+  else if (trigger === 'escape') {
+    playTone(523.25, 'square', 0.2, 0); playTone(659.25, 'square', 0.2, 0.2);
+    playTone(783.99, 'square', 0.2, 0.4); playTone(1046.50, 'square', 0.6, 0.6);
+  }
+}
+
+function showError(msg) { document.getElementById('error-msg').textContent = msg; }
+function generateRoomId() { return Math.floor(1000 + Math.random() * 9000).toString(); }
+function formatTime(sec) { return `${Math.floor(sec/60).toString().padStart(2,'0')}:${(sec%60).toString().padStart(2,'0')}`; }
+function updateTimerUI(sec) { document.getElementById('ui-timer').textContent = formatTime(sec); }
+
+function updateLocationsUI() {
+  const container = document.getElementById('ui-locations'); container.innerHTML = '';
+  if (!currentScenario.locations) return;
+  currentScenario.locations.forEach(loc => {
+    const div = document.createElement('div'); div.className = 'inventory-item'; 
+    div.style.borderColor = '#8e44ad'; div.style.color = '#8e44ad'; div.style.boxShadow = '0 2px 0 #8e44ad';
+    div.textContent = `📍 ${loc}`;
+    div.onclick = () => { document.getElementById('action-input').value = `檢查【${loc}】`; document.getElementById('action-input').focus(); };
+    container.appendChild(div);
+  });
+}
+
+function updateInventoryUI(inv) {
+  const container = document.getElementById('ui-inventory'); container.innerHTML = '';
+  if (!inv || inv.length === 0) {
+    const empty = document.createElement('span'); empty.style.cssText = 'color:var(--text-dim);font-size:14px;';
+    empty.textContent = '(目前空無一物)'; container.appendChild(empty); return;
+  }
+  inv.forEach(item => {
+    const div = document.createElement('div'); div.className = 'inventory-item'; div.textContent = `🎒 ${item}`;
+    div.onclick = () => { 
+      const input = document.getElementById('action-input');
+      const match = input.value.match(/^檢查【(.+)】$/);
+      if (match) input.value = `對【${match[1]}】使用【${item}】`;
+      else input.value = `使用【${item}】`;
+      input.focus(); 
+    };
+    container.appendChild(div);
+  });
+}
+
+function typeWriter(element, text, speed) {
+  let i = 0; element.textContent = ""; const chatArea = document.getElementById('chat-area');
+  const type = () => {
+    if (i < text.length) {
+      element.textContent += text.charAt(i); i++; chatArea.scrollTop = chatArea.scrollHeight; setTimeout(type, speed);
+    }
+  };
+  type();
+}
+
+function addMessage(sender, text, type) {
+  const chatArea = document.getElementById('chat-area'); 
+  const wrapperDiv = document.createElement('div');
+  wrapperDiv.className = 'msg-wrapper ' + (type === 'gm' ? 'gm' : (type === 'sys' ? 'sys' : 'player'));
+  
+  if (type === 'sys') {
+    wrapperDiv.className = 'msg sys-msg';
+    wrapperDiv.textContent = text;
+    chatArea.appendChild(wrapperDiv);
+    chatArea.scrollTop = chatArea.scrollHeight;
+    return;
+  }
+
+  const avatarDiv = document.createElement('div');
+  avatarDiv.className = 'avatar';
+  avatarDiv.textContent = type === 'gm' ? '🤖' : '🕵️';
+  wrapperDiv.appendChild(avatarDiv);
+
+  const msgDiv = document.createElement('div');
+  msgDiv.className = 'msg';
+  
+  const titleDiv = document.createElement('div'); 
+  titleDiv.className = 'msg-title'; 
+  titleDiv.textContent = sender; 
+  msgDiv.appendChild(titleDiv);
+  
+  const contentDiv = document.createElement('div'); 
+  contentDiv.className = 'msg-content'; 
+  msgDiv.appendChild(contentDiv);
+  
+  wrapperDiv.appendChild(msgDiv);
+  chatArea.appendChild(wrapperDiv);
+  
+  if (type === 'gm') typeWriter(contentDiv, text, 30);
+  else { contentDiv.textContent = text; chatArea.scrollTop = chatArea.scrollHeight; }
+}
+
+function showTyping(isTyping) {
+  document.getElementById('typing-indicator').style.display = isTyping ? 'flex' : 'none';
+  document.getElementById('action-input').disabled = isTyping; document.getElementById('btn-send-action').disabled = isTyping;
+  document.querySelectorAll('.quick-btn, .inventory-item').forEach(b => b.style.pointerEvents = isTyping ? 'none' : 'auto');
+  if(!isTyping) {
+    document.getElementById('action-input').focus();
+    const chatArea = document.getElementById('chat-area');
+    chatArea.scrollTop = chatArea.scrollHeight;
+  } else {
+    const chatArea = document.getElementById('chat-area');
+    chatArea.scrollTop = chatArea.scrollHeight;
+  }
+}
+
+function broadcast(data) { if (isHost) clientConns.forEach(c => { if (c.open) c.send(data); }); }
+
+function startGameUI() {
+  document.getElementById('lobby-screen').style.display = 'none'; document.getElementById('game-screen').style.display = 'flex';
+  updateTimerUI(timeRemaining);
+  updateLocationsUI();
+}
+
+function triggerVictory() {
+  playSound('escape'); if(timerInterval) clearInterval(timerInterval);
+  document.getElementById('victory-screen').style.display = 'flex';
+  if (isHost) {
+    document.getElementById('report-loading').style.display = 'block';
+    generateReport();
+  } else {
+    document.getElementById('report-loading').style.display = 'block';
+  }
+}
+
+async function generateReport() {
+  try {
+    const apiKey = localStorage.getItem('gemini_api_key');
+    const prompt = `遊戲已通關！請根據所有對話行動，為這場「${currentScenario.theme}」產生搞笑戰報。回傳JSON: {"mvp_summary":"一句話爆笑總評", "player_awards":[{"nickname":"...", "title":"...", "comment":"..."}]}`;
+    const reqHistory = [...chatHistory, {role: "user", parts:[{text: prompt}]}];
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ contents: reqHistory, generationConfig: { responseMimeType: "application/json" } })
+    });
+    const data = await res.json();
+    const report = JSON.parse(data.candidates[0].content.parts[0].text);
+    const timeSpent = 15 * 60 - timeRemaining;
+    broadcast({ type: 'victory_report', report: report, timeSpent: timeSpent });
+    showReport(report, timeSpent);
+  } catch(e) {
+    document.getElementById('report-loading').style.display = 'none';
+  }
+}
+
+function showReport(report, spentSec) {
+  document.getElementById('report-loading').style.display = 'none';
+  document.getElementById('report-card').style.display = 'block';
+  document.getElementById('report-theme').textContent = currentScenario.theme;
+  document.getElementById('report-time').textContent = formatTime(spentSec);
+  document.getElementById('report-mvp').textContent = report.mvp_summary;
+  const playersDiv = document.getElementById('report-players');
+  playersDiv.innerHTML = '';
+  report.player_awards.forEach(p => {
+    playersDiv.innerHTML += `<div style="background:#f1f2f6; padding:10px; border-radius:10px;">
+      <div style="font-weight:bold; color:var(--primary-color);">[${p.nickname}] ${p.title}</div>
+      <div style="font-size:13px; color:var(--text-main); margin-top:4px;">${p.comment}</div>
+    </div>`;
+  });
+}
+
+function handleTimeout() {
+  addMessage("系統", "時間到！你們永遠被困在這裡了...", 'sys'); playSound('error');
+  document.getElementById('action-input').disabled = true; document.getElementById('btn-send-action').disabled = true;
+}
+
+function handleGmReply(data) {
+  playSound(data.sfx); updateInventoryUI(data.inventory); addMessage('遊戲主持人 (GM)', data.text, 'gm');
+  if (data.escaped) triggerVictory();
+}
+
+function handleMessage(data) {
+  switch (data.type) {
+    case 'start': startGameUI(); break;
+    case 'new_message': addMessage(data.sender, data.text, data.isSys ? 'sys' : 'player'); break;
+    case 'gm_typing': showTyping(data.isTyping); break;
+    case 'gm_reply': handleGmReply(data); break;
+    case 'timer_update': timeRemaining = data.time; updateTimerUI(timeRemaining); break;
+    case 'timeout': handleTimeout(); break;
+    case 'scenario_sync': currentScenario = data.scenario; break;
+    case 'victory_report': showReport(data.report, data.timeSpent); break;
+    case 'lobby_update':
+      document.getElementById('connected-count').textContent = data.playerCount;
+      document.getElementById('ui-players-count').textContent = data.playerCount + 1; break;
+  }
+}
+async function callGemini(userInput, playerName) {
+  const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) throw new Error("API Key 遺失");
+  const pt = `目前隊伍道具清單：[${gameInventory.join(', ')}]\n\n[${playerName}]：${userInput}`;
+  chatHistory.push({ role: "user", parts: [{ text: pt }] });
+  if (chatHistory.length > 8) chatHistory = chatHistory.slice(chatHistory.length - 8);
+  const sysMsg = buildSystemPrompt(currentScenario);
+  const reqBody = { systemInstruction: { parts: [{ text: sysMsg }] }, contents: chatHistory, generationConfig: { responseMimeType: "application/json" } };
+  
+  let res;
+  try {
+    // 優先使用 gemini-2.5-flash，若發生網路/CORS錯誤則透過 try-catch 攔截
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody)
+    });
+  } catch (err) {
+    if (err.message.includes("Failed to fetch")) {
+      // 嘗試退回 gemini-1.5-flash 以防是 2.5-flash 端點造成 404 無 CORS header
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody)
+        });
+      } catch (fallbackErr) {
+        throw new Error("網路請求被阻擋 (Failed to fetch)。請檢查是否被 Adblock / Brave 防護盾攔截，或無網路連線。");
+      }
+    } else {
+      throw err;
+    }
+  }
+
+  if (!res.ok) { 
+    const err = await res.json(); 
+    throw new Error(err.error?.message || "Gemini API 呼叫失敗，請確認 API Key 是否有效。"); 
+  }
+  
+  const data = await res.json(); 
+  const rawReply = data.candidates[0].content.parts[0].text;
+  let parsedReply;
+  try { parsedReply = JSON.parse(rawReply); } 
+  catch(e) { parsedReply = { gm_reply: rawReply, updated_inventory: gameInventory, sfx_trigger: "none", is_escaped: false }; }
+  chatHistory.push({ role: "model", parts: [{ text: JSON.stringify(parsedReply) }] });
+  return parsedReply;
+}
+
+async function processAction(playerName, text) {
+  broadcast({ type: 'new_message', sender: playerName, text: text, isSys: false }); addMessage(playerName, text, 'player');
+  broadcast({ type: 'gm_typing', isTyping: true }); showTyping(true);
+  try {
+    const r = await callGemini(text, playerName); 
+    const validNew = (r.updated_inventory || []).filter(item => currentScenario.valid_items.includes(item));
+    gameInventory = [...new Set([...gameInventory, ...validNew])].filter(item => currentScenario.valid_items.includes(item));
+    
+    const replyMsg = { type: 'gm_reply', text: r.gm_reply, inventory: gameInventory, sfx: r.sfx_trigger, escaped: r.is_escaped };
+    broadcast(replyMsg); handleGmReply(replyMsg);
+  } catch (err) {
+    const errMsg = { type: 'gm_reply', text: `(系統錯誤) ${err.message}`, inventory: gameInventory, sfx: 'error', escaped: false };
+    broadcast(errMsg); handleGmReply(errMsg);
+  } finally { broadcast({ type: 'gm_typing', isTyping: false }); showTyping(false); }
+}
+
+window.onload = () => { const savedKey = localStorage.getItem('gemini_api_key'); if (savedKey) document.getElementById('api-key').value = savedKey; };
+document.getElementById('btn-tab-host').onclick = () => {
+  document.getElementById('btn-tab-host').classList.add('active'); document.getElementById('btn-tab-guest').classList.remove('active');
+  document.getElementById('host-form').style.display = 'block'; document.getElementById('guest-form').style.display = 'none';
+};
+document.getElementById('btn-tab-guest').onclick = () => {
+  document.getElementById('btn-tab-guest').classList.add('active'); document.getElementById('btn-tab-host').classList.remove('active');
+  document.getElementById('guest-form').style.display = 'block'; document.getElementById('host-form').style.display = 'none';
+};
+document.getElementById('btn-clear-key').onclick = () => { localStorage.removeItem('gemini_api_key'); document.getElementById('api-key').value = ''; };
+
+document.getElementById('btn-generate-scenario').onclick = async () => {
+  const theme = document.getElementById('custom-theme').value.trim();
+  const apiKey = document.getElementById('api-key').value.trim();
+  if (!theme || !apiKey) { showError('請先輸入 API Key 與自訂主題'); return; }
+  const btn = document.getElementById('btn-generate-scenario');
+  btn.disabled = true; btn.textContent = '🧠 AI 編劇中...'; showError('');
+  try {
+    const prompt = `請根據主題「${theme}」生成密室逃脫設定。回傳JSON: { "theme":"...", "background":"...", "locations":["...","...","...","..."], "valid_items":["...","...","..."], "logic_chain":["..."] }`;
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ contents: [{role: "user", parts:[{text: prompt}]}], generationConfig: { responseMimeType: "application/json" } })
+    });
+    if (!res.ok) throw new Error("API請求失敗");
+    const data = await res.json();
+    const txt = data.candidates[0].content.parts[0].text;
+    currentScenario = JSON.parse(txt);
+    btn.textContent = '✨ 編劇完成！(可直接建立房間)';
+    setTimeout(() => { btn.textContent = '✨ AI 現場編劇 (可選)'; btn.disabled = false; }, 3000);
+  } catch(e) {
+    showError('編劇失敗: ' + e.message);
+    btn.textContent = '✨ AI 現場編劇 (可選)'; btn.disabled = false;
+  }
+};
+
+document.getElementById('btn-create-room').onclick = () => {
+  initAudio(); const nickname = document.getElementById('host-nickname').value.trim(); const apiKey = document.getElementById('api-key').value.trim();
+  if (!nickname || !apiKey) { showError('請輸入暱稱與 API Key'); return; }
+  myNickname = nickname; localStorage.setItem('gemini_api_key', apiKey);
+  const btn = document.getElementById('btn-create-room'); btn.disabled = true; btn.textContent = '建立中...';
+  currentRoomId = generateRoomId(); myPeer = new Peer('escape-room-' + currentRoomId);
+  myPeer.on('open', () => {
+    isHost = true; document.getElementById('host-room-id').textContent = currentRoomId; document.getElementById('ui-room-id').textContent = currentRoomId;
+    document.getElementById('btn-clear-key').parentElement.style.display = 'none'; btn.style.display = 'none';
+    document.getElementById('host-room-info').style.display = 'block'; showError('');
+  });
+  myPeer.on('connection', (conn) => {
+    conn.on('open', () => {
+      clientConns.push(conn); broadcast({ type: 'lobby_update', playerCount: clientConns.length });
+      document.getElementById('connected-count').textContent = clientConns.length; document.getElementById('ui-players-count').textContent = clientConns.length + 1;
+      conn.send({ type: 'scenario_sync', scenario: currentScenario });
+    });
+    conn.on('data', (data) => {
+      if (data.type === 'join') conn.nickname = data.nickname; else if (data.type === 'action') processAction(conn.nickname || '隊友', data.text);
+    });
+    conn.on('close', () => {
+      clientConns = clientConns.filter(c => c !== conn); const cCount = clientConns.length;
+      broadcast({ type: 'lobby_update', playerCount: cCount });
+      document.getElementById('connected-count').textContent = cCount; document.getElementById('ui-players-count').textContent = cCount + 1;
+      if (document.getElementById('game-screen').style.display !== 'none') {
+        const txt = `${conn.nickname || '隊友'} 失去了連線...`; broadcast({ type: 'new_message', sender: '系統', text: txt, isSys: true }); addMessage('系統', txt, 'sys');
+      }
+    });
+  });
+  myPeer.on('error', () => { showError('建立房間失敗，請重試'); btn.textContent = '建立密室房間'; btn.disabled = false; });
+};
+
+document.getElementById('btn-join-room').onclick = () => {
+  initAudio(); const nickname = document.getElementById('guest-nickname').value.trim(); const roomId = document.getElementById('guest-room-id').value.trim();
+  if (!nickname || !roomId) { showError('請輸入暱稱與房號'); return; }
+  if (roomId.length !== 4) { showError('房號應為4位數字'); return; }
+  myNickname = nickname; const btn = document.getElementById('btn-join-room'); btn.textContent = '連線配對中...'; btn.disabled = true;
+  myPeer = new Peer();
+  myPeer.on('open', () => {
+    hostConn = myPeer.connect('escape-room-' + roomId);
+    hostConn.on('open', () => {
+      document.getElementById('ui-room-id').textContent = roomId; hostConn.send({ type: 'join', nickname: myNickname });
+      btn.textContent = '等待房主開始遊戲...'; showError('');
+    });
+    hostConn.on('data', handleMessage);
+    hostConn.on('close', () => { showError('與房主失去連線'); alert('與房主連線已中斷'); location.reload(); });
+    hostConn.on('error', () => { showError('連線錯誤'); btn.textContent = '加入密室'; btn.disabled = false; });
+  });
+  myPeer.on('error', () => { showError('連線失敗，請確認房號'); btn.textContent = '加入密室'; btn.disabled = false; });
+};
+
+document.getElementById('btn-copy-room').onclick = () => {
+  navigator.clipboard.writeText(currentRoomId).then(() => {
+    const btn = document.getElementById('btn-copy-room'); const oldTxt = btn.textContent;
+    btn.textContent = '✅ 已複製！'; setTimeout(() => btn.textContent = oldTxt, 2000);
+  });
+};
+
+document.getElementById('btn-start-game').onclick = () => {
+  broadcast({ type: 'start' }); startGameUI(); processAction("系統", "遊戲開始！請給一段開場白與情境描述。");
+  timerInterval = setInterval(() => {
+    timeRemaining--; updateTimerUI(timeRemaining);
+    if (timeRemaining <= 60 && timeRemaining % 10 === 0 && timeRemaining > 0) triggerVibration(80);
+    if (timeRemaining % 5 === 0) broadcast({ type: 'timer_update', time: timeRemaining });
+    if (timeRemaining <= 0) { clearInterval(timerInterval); broadcast({ type: 'timeout' }); handleTimeout(); }
+  }, 1000);
+};
+
+function sendAction() {
+  initAudio(); const input = document.getElementById('action-input'); const text = input.value.trim(); if (!text) return;
+  showTyping(true); // 本地先鎖定
+  if (isHost) processAction(myNickname, text); else hostConn.send({ type: 'action', text: text });
+  input.value = '';
+}
+document.getElementById('btn-send-action').onclick = sendAction;
+document.getElementById('action-input').onkeypress = (e) => { if (e.key === 'Enter') sendAction(); };
+document.querySelectorAll('.quick-btn').forEach(btn => {
+  btn.onclick = () => { initAudio(); const text = btn.textContent; showTyping(true); if (isHost) processAction(myNickname, text); else hostConn.send({ type: 'action', text: text }); };
+});
+document.getElementById('btn-help').onclick = () => {
+  initAudio(); const text = "🆘 請求提示 (不要直接給答案)"; showTyping(true); if (isHost) processAction(myNickname, text); else hostConn.send({ type: 'action', text: text });
+};
+</script>
+</body>
+</html>
