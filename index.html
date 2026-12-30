@@ -321,6 +321,22 @@ function playSound(trigger) {
   }
 }
 
+// 簡單的 Base64 混淆與反混淆
+function encodeConfig(host, user, cred) {
+  try {
+    const jsonStr = JSON.stringify({ h: host, u: user, c: cred });
+    // 先轉 UTF-8 再 base64，解決中文或特殊字元問題
+    return btoa(encodeURIComponent(jsonStr));
+  } catch (e) { return ''; }
+}
+
+function decodeConfig(encodedStr) {
+  try {
+    const jsonStr = decodeURIComponent(atob(encodedStr));
+    return JSON.parse(jsonStr);
+  } catch (e) { return null; }
+}
+
 function getIceConfig() {
   const config = {
     iceServers: [
@@ -600,11 +616,24 @@ window.onload = () => {
   // URL Params parsing for sharing
   const urlParams = new URLSearchParams(window.location.search);
   let updatedUrl = false;
+  
   if (urlParams.has('room')) {
     document.getElementById('guest-room-id').value = urlParams.get('room');
     document.getElementById('btn-tab-guest').click();
     updatedUrl = true;
   }
+  
+  if (urlParams.has('cfg')) {
+    const parsedCfg = decodeConfig(urlParams.get('cfg'));
+    if (parsedCfg && parsedCfg.h && parsedCfg.u && parsedCfg.c) {
+      localStorage.setItem('turn_host', parsedCfg.h);
+      localStorage.setItem('turn_username', parsedCfg.u);
+      localStorage.setItem('turn_credential', parsedCfg.c);
+    }
+    updatedUrl = true;
+  }
+  
+  // 為了向後相容舊版的 th/tu/tc
   if (urlParams.has('th')) { localStorage.setItem('turn_host', urlParams.get('th')); updatedUrl = true; }
   if (urlParams.has('tu')) { localStorage.setItem('turn_username', urlParams.get('tu')); updatedUrl = true; }
   if (urlParams.has('tc')) { localStorage.setItem('turn_credential', urlParams.get('tc')); updatedUrl = true; }
@@ -748,7 +777,8 @@ document.getElementById('btn-copy-room').onclick = () => {
   const user = document.getElementById('turn-user').value.trim();
   const cred = document.getElementById('turn-cred').value.trim();
   if (host && user && cred) {
-    inviteLink += `&th=${encodeURIComponent(host)}&tu=${encodeURIComponent(user)}&tc=${encodeURIComponent(cred)}`;
+    const encoded = encodeConfig(host, user, cred);
+    if (encoded) inviteLink += `&cfg=${encoded}`;
   }
   
   navigator.clipboard.writeText(`房號：${currentRoomId}\n邀請連結：\n${inviteLink}`).then(() => {
