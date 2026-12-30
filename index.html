@@ -174,9 +174,11 @@ h1 { text-align: center; color: var(--primary-color); margin-bottom: 25px; font-
     <div id="error-msg"></div>
     <div id="status-log" style="color: var(--primary-color); margin-top: 15px; font-weight: bold; text-align: center; font-size: 14px; min-height: 20px;"></div>
     
+    <div id="debug-log" style="margin-top: 15px; font-size: 12px; color: #e74c3c; background: #fdf5f6; padding: 10px; border-radius: 10px; display: none; text-align: left; max-height: 150px; overflow-y: auto; word-wrap: break-word;"></div>
+
     <!-- Version Tag -->
     <div style="text-align: center; margin-top: 30px; font-size: 13px; color: var(--text-dim);">
-      v0.0.1
+      v0.0.2
     </div>
   </div>
 
@@ -308,6 +310,12 @@ function playSound(trigger) {
 
 function showError(msg) { document.getElementById('error-msg').textContent = msg; }
 function showStatus(msg) { document.getElementById('status-log').textContent = msg; }
+function appendDebugLog(log) {
+  const dLog = document.getElementById('debug-log');
+  dLog.style.display = 'block';
+  dLog.innerHTML += `<div>[${new Date().toLocaleTimeString()}] ${log}</div>`;
+  dLog.scrollTop = dLog.scrollHeight;
+}
 function generateRoomId() { return Math.floor(1000 + Math.random() * 9000).toString(); }
 function formatTime(sec) { return `${Math.floor(sec/60).toString().padStart(2,'0')}:${(sec%60).toString().padStart(2,'0')}`; }
 function updateTimerUI(sec) { document.getElementById('ui-timer').textContent = formatTime(sec); }
@@ -617,7 +625,7 @@ document.getElementById('btn-create-room').onclick = () => {
     });
     conn.on('error', (err) => {
       console.error(err);
-      alert(`連線發生錯誤: ${err.type || err.message}`);
+      appendDebugLog(`[Host/Conn] Error: ${err.type || err.message}`);
     });
     conn.on('close', () => {
       clientConns = clientConns.filter(c => c !== conn); const cCount = clientConns.length;
@@ -630,7 +638,7 @@ document.getElementById('btn-create-room').onclick = () => {
   });
   myPeer.on('error', (err) => { 
     showError(`建立房間失敗: ${err.type}`); 
-    alert(`PeerJS 發生錯誤: ${err.type || err.message}`);
+    appendDebugLog(`[Host/Peer] Error: ${err.type || err.message}`);
     btn.textContent = '建立密室房間'; btn.disabled = false; 
   });
 };
@@ -676,13 +684,13 @@ document.getElementById('btn-join-room').onclick = () => {
     hostConn.on('close', () => { showError('與房主失去連線'); alert('與房主連線已中斷'); location.reload(); });
     hostConn.on('error', (err) => { 
       showError(`連線錯誤: ${err.type}`); 
-      alert(`連線發生錯誤: ${err.type || err.message}`);
+      appendDebugLog(`[Guest/Conn] Error: ${err.type || err.message}`);
       btn.textContent = '加入密室'; btn.disabled = false; 
     });
   });
   myPeer.on('error', (err) => { 
     showError(`連線失敗: ${err.type}`); 
-    alert(`PeerJS 發生錯誤: ${err.type || err.message}`);
+    appendDebugLog(`[Guest/Peer] Error: ${err.type || err.message}`);
     btn.textContent = '加入密室'; btn.disabled = false; 
   });
 };
