@@ -588,17 +588,22 @@ document.getElementById('btn-create-room').onclick = () => {
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' }
+      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
     ]
   };
   
-  myPeer = new Peer('family-escape-room-' + currentRoomId, { config: iceConfig });
+  myPeer = new Peer('family-escape-room-' + currentRoomId, { config: iceConfig, debug: 1 });
   showStatus('正在向中介伺服器註冊房間...');
   
   myPeer.on('open', () => {
     isHost = true; document.getElementById('host-room-id').textContent = currentRoomId; document.getElementById('ui-room-id').textContent = currentRoomId;
     document.getElementById('btn-clear-key').parentElement.style.display = 'none'; btn.style.display = 'none';
     document.getElementById('host-room-info').style.display = 'block'; showError(''); showStatus('房間已建立，等待隊友連線...');
+  });
+  myPeer.on('disconnected', () => {
+    showStatus('與配對伺服器斷線，正在自動重連...');
+    if (myPeer && !myPeer.destroyed) myPeer.reconnect();
   });
   myPeer.on('connection', (conn) => {
     conn.on('open', () => {
@@ -640,16 +645,30 @@ document.getElementById('btn-join-room').onclick = () => {
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' }
+      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
     ]
   };
-  myPeer = new Peer({ config: iceConfig });
+  myPeer = new Peer({ config: iceConfig, debug: 1 });
   showStatus('正在連線至配對伺服器...');
   
+  myPeer.on('disconnected', () => {
+    if (myPeer && !myPeer.destroyed) myPeer.reconnect();
+  });
+
   myPeer.on('open', () => {
     showStatus('尋找房間中...');
-    hostConn = myPeer.connect('family-escape-room-' + roomId);
+    hostConn = myPeer.connect('family-escape-room-' + roomId, { reliable: true });
+    
+    let connTimeout = setTimeout(() => {
+        showError('連線逾時，請確認房號正確，且房主在線。');
+        btn.textContent = '加入密室'; btn.disabled = false;
+        showStatus('');
+        if (hostConn) hostConn.close();
+    }, 12000);
+
     hostConn.on('open', () => {
+      clearTimeout(connTimeout);
       document.getElementById('ui-room-id').textContent = roomId; hostConn.send({ type: 'join', nickname: myNickname });
       btn.textContent = '等待房主開始遊戲...'; showError(''); showStatus('成功加入房間！');
     });
