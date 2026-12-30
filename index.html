@@ -172,6 +172,7 @@ h1 { text-align: center; color: var(--primary-color); margin-bottom: 25px; font-
       <button id="btn-join-room" class="primary" style="width: 100%; padding: 14px;">加入密室</button>
     </div>
     <div id="error-msg"></div>
+    <div id="status-log" style="color: var(--primary-color); margin-top: 15px; font-weight: bold; text-align: center; font-size: 14px; min-height: 20px;"></div>
     
     <!-- Version Tag -->
     <div style="text-align: center; margin-top: 30px; font-size: 13px; color: var(--text-dim);">
@@ -306,6 +307,7 @@ function playSound(trigger) {
 }
 
 function showError(msg) { document.getElementById('error-msg').textContent = msg; }
+function showStatus(msg) { document.getElementById('status-log').textContent = msg; }
 function generateRoomId() { return Math.floor(1000 + Math.random() * 9000).toString(); }
 function formatTime(sec) { return `${Math.floor(sec/60).toString().padStart(2,'0')}:${(sec%60).toString().padStart(2,'0')}`; }
 function updateTimerUI(sec) { document.getElementById('ui-timer').textContent = formatTime(sec); }
@@ -426,10 +428,8 @@ async function generateReport() {
     const apiKey = localStorage.getItem('gemini_api_key');
     const prompt = `遊戲已通關！請根據所有對話行動，為這場「${currentScenario.theme}」產生搞笑戰報。回傳JSON: {"mvp_summary":"一句話爆笑總評", "player_awards":[{"nickname":"...", "title":"...", "comment":"..."}]}`;
     const reqHistory = [...chatHistory, {role: "user", parts:[{text: prompt}]}];
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ contents: reqHistory, generationConfig: { responseMimeType: "application/json" } })
-    });
+    const reqBody = { contents: reqHistory, generationConfig: { responseMimeType: "application/json" } };
+    const res = await callGeminiWithRetry(reqBody, apiKey);
     const data = await res.json();
     const report = JSON.parse(data.candidates[0].content.parts[0].text);
     const timeSpent = 15 * 60 - timeRemaining;
@@ -481,6 +481,36 @@ function handleMessage(data) {
       document.getElementById('ui-players-count').textContent = data.playerCount + 1; break;
   }
 }
+async function callGeminiWithRetry(reqBody, apiKey) {
+  const models = ['gemini-3.5-flash-lite', 'gemini-3-flash', 'gemini-2.5-flash-lite'];
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    for (const model of models) {
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody)
+        });
+        if (res.status === 503 || res.status === 429) {
+          addMessage("系統", `AI 伺服器忙碌中(${res.status})，正在自動切換備用通道重試...`, 'sys');
+          await new Promise(r => setTimeout(r, 1500));
+          continue; // try next model
+        }
+        if (!res.ok) {
+          const errData = await res.json();
+          throw new Error(errData.error?.message || "Gemini API 呼叫失敗");
+        }
+        return res;
+      } catch (err) {
+        if (err.message.includes("Failed to fetch")) {
+          throw new Error("網路請求被阻擋 (Failed to fetch)。請檢查是否被 Adblock / Brave 防護盾攔截，或無網路連線。");
+        }
+        lastErr = err;
+      }
+    }
+  }
+  throw lastErr || new Error("伺服器持續忙碌，請稍後再試。");
+}
+
 async function callGemini(userInput, playerName) {
   const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) throw new Error("API Key 遺失");
   const pt = `目前隊伍道具清單：[${gameInventory.join(', ')}]\n\n[${playerName}]：${userInput}`;
@@ -489,24 +519,7 @@ async function callGemini(userInput, playerName) {
   const sysMsg = buildSystemPrompt(currentScenario);
   const reqBody = { systemInstruction: { parts: [{ text: sysMsg }] }, contents: chatHistory, generationConfig: { responseMimeType: "application/json" } };
   
-  let res;
-  try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody)
-    });
-  } catch (err) {
-    if (err.message.includes("Failed to fetch")) {
-      throw new Error("網路請求被阻擋 (Failed to fetch)。請檢查是否被 Adblock / Brave 防護盾攔截，或無網路連線。");
-    } else {
-      throw err;
-    }
-  }
-
-  if (!res.ok) { 
-    const err = await res.json(); 
-    throw new Error(err.error?.message || "Gemini API 呼叫失敗，請確認 API Key 是否有效。"); 
-  }
-  
+  const res = await callGeminiWithRetry(reqBody, apiKey);
   const data = await res.json(); 
   const rawReply = data.candidates[0].content.parts[0].text;
   let parsedReply;
@@ -551,11 +564,8 @@ document.getElementById('btn-generate-scenario').onclick = async () => {
   btn.disabled = true; btn.textContent = '🧠 AI 編劇中...'; showError('');
   try {
     const prompt = `請根據主題「${theme}」生成密室逃脫設定。回傳JSON: { "theme":"...", "background":"...", "locations":["...","...","...","..."], "valid_items":["...","...","..."], "logic_chain":["..."] }`;
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ contents: [{role: "user", parts:[{text: prompt}]}], generationConfig: { responseMimeType: "application/json" } })
-    });
-    if (!res.ok) throw new Error("API請求失敗");
+    const reqBody = { contents: [{role: "user", parts:[{text: prompt}]}], generationConfig: { responseMimeType: "application/json" } };
+    const res = await callGeminiWithRetry(reqBody, apiKey);
     const data = await res.json();
     const txt = data.candidates[0].content.parts[0].text;
     currentScenario = JSON.parse(txt);
@@ -573,19 +583,29 @@ document.getElementById('btn-create-room').onclick = () => {
   myNickname = nickname; localStorage.setItem('gemini_api_key', apiKey);
   const btn = document.getElementById('btn-create-room'); btn.disabled = true; btn.textContent = '建立中...';
   currentRoomId = generateRoomId(); 
-  myPeer = new Peer('family-escape-room-' + currentRoomId, {
-    config: {'iceServers': [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }]}
-  });
+  const iceConfig = {
+    'iceServers': [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' }
+    ]
+  };
+  
+  myPeer = new Peer('family-escape-room-' + currentRoomId, { config: iceConfig });
+  showStatus('正在向中介伺服器註冊房間...');
+  
   myPeer.on('open', () => {
     isHost = true; document.getElementById('host-room-id').textContent = currentRoomId; document.getElementById('ui-room-id').textContent = currentRoomId;
     document.getElementById('btn-clear-key').parentElement.style.display = 'none'; btn.style.display = 'none';
-    document.getElementById('host-room-info').style.display = 'block'; showError('');
+    document.getElementById('host-room-info').style.display = 'block'; showError(''); showStatus('房間已建立，等待隊友連線...');
   });
   myPeer.on('connection', (conn) => {
     conn.on('open', () => {
       clientConns.push(conn); broadcast({ type: 'lobby_update', playerCount: clientConns.length });
       document.getElementById('connected-count').textContent = clientConns.length; document.getElementById('ui-players-count').textContent = clientConns.length + 1;
       conn.send({ type: 'scenario_sync', scenario: currentScenario });
+      showStatus('隊友已連入！');
     });
     conn.on('data', (data) => {
       if (data.type === 'join') conn.nickname = data.nickname; else if (data.type === 'action') processAction(conn.nickname || '隊友', data.text);
@@ -615,14 +635,23 @@ document.getElementById('btn-join-room').onclick = () => {
   if (!nickname || !roomId) { showError('請輸入暱稱與房號'); return; }
   if (roomId.length !== 4) { showError('房號應為4位數字'); return; }
   myNickname = nickname; const btn = document.getElementById('btn-join-room'); btn.textContent = '連線配對中...'; btn.disabled = true;
-  myPeer = new Peer({
-    config: {'iceServers': [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }]}
-  });
+  const iceConfig = {
+    'iceServers': [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' }
+    ]
+  };
+  myPeer = new Peer({ config: iceConfig });
+  showStatus('正在連線至配對伺服器...');
+  
   myPeer.on('open', () => {
+    showStatus('尋找房間中...');
     hostConn = myPeer.connect('family-escape-room-' + roomId);
     hostConn.on('open', () => {
       document.getElementById('ui-room-id').textContent = roomId; hostConn.send({ type: 'join', nickname: myNickname });
-      btn.textContent = '等待房主開始遊戲...'; showError('');
+      btn.textContent = '等待房主開始遊戲...'; showError(''); showStatus('成功加入房間！');
     });
     hostConn.on('data', handleMessage);
     hostConn.on('close', () => { showError('與房主失去連線'); alert('與房主連線已中斷'); location.reload(); });
